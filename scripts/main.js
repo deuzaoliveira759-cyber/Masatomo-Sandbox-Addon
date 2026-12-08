@@ -1,4 +1,26 @@
-// 1. Use a HeatProducer base (Erekir-style) or basic Block so it does NOT act like standard electric power
+// 1. Find the Masatomo mod instance safely at top-level load
+const masatomoMod = Vars.mods.locateMod("masatomo");
+
+// 2. Attempt to load Masatomo's internal resonance script if exposed in its scripts folder
+let masatomoResonance = null;
+if (masatomoMod != null && masatomoMod.root != null) {
+    let scriptsDir = masatomoMod.root.child("scripts");
+    if (scriptsDir.exists()) {
+        // Search Masatomo's scripts folder for any file named *resonance*
+        scriptsDir.walk(file => {
+            if (masatomoResonance == null && !file.isDirectory() && file.name().toLowerCase().includes("resonance")) {
+                try {
+                    let relPath = file.pathWithoutExtension().replace(/^.*scripts\//, "");
+                    masatomoResonance = require("masatomo/" + relPath);
+                } catch (e) {
+                    // Ignore if script is not a CommonJS module
+                }
+            }
+        });
+    }
+}
+
+// 3. Register the sandbox Resonance Source block at top-level (prevents startup crash)
 const resonanceSource = extend(HeatProducer, "resonance-source", {
     heatOutput: 10000,
     warmupRate: 1,
@@ -10,77 +32,52 @@ const resonanceSource = extend(HeatProducer, "resonance-source", {
     buildVisibility: BuildVisibility.sandboxOnly,
     category: Category.power,
     localizedName: "Resonance Source",
-    description: "Infinitely outputs Resonance. Sandbox only.",
+    description: "Infinitely outputs Masatomo Resonance heat. Sandbox only.",
     alwaysUnlocked: true,
 
-    // Override heat output so it outputs on ALL 4 sides without needing rotation
+    // Output heat on all 4 sides regardless of rotation
     calculateHeat(sideHeat) {
         return this.heatOutput;
     }
 });
 
-// 2. Dynamically detect how Masatomo's own blocks transfer Resonance once all mods finish loading
-let masatomoResonanceLiquid = null;
-let resonanceField = null;
-let resonanceMethod = null;
-
+// 4. Sync with Masatomo's Resonance blocks once all mods finish loading
+let sampleResonanceBlock = null;
 Events.on(ClientLoadEvent, () => {
-    // Check if Masatomo registered Resonance as a custom Liquid
-    Vars.content.liquids().each(liq => {
-        if (liq.name.toLowerCase().includes("resonance")) {
-            masatomoResonanceLiquid = liq;
-        }
-    });
-
-    // Enable liquid output automatically if Resonance is a liquid in Masatomo
-    if (masatomoResonanceLiquid != null) {
-        resonanceSource.hasLiquids = true;
-        resonanceSource.outputsLiquid = true;
-        resonanceSource.liquidCapacity = 1000;
-    }
-
-    // Inspect an existing Masatomo Resonance block to find its exact JS variable/method name
     Vars.content.blocks().each(b => {
         if (b.minfo && b.minfo.mod && b.minfo.mod.name.toLowerCase() == "masatomo") {
-            if (b.name.toLowerCase().includes("resonance")) {
-                let sampleBuild = b.newBuilding();
-                for (let key in sampleBuild) {
-                    let low = key.toLowerCase();
-                    if (low.includes("reson") || low.includes("energy") || low.includes("flux")) {
-                        if (typeof sampleBuild[key] === "number") {
-                            resonanceField = key;
-                        } else if (typeof sampleBuild[key] === "function" && (low.startsWith("add") || low.startsWith("set") || low.startsWith("give"))) {
-                            resonanceMethod = key;
-                        }
-                    }
-                }
+            let n = b.name.toLowerCase();
+            if (n.includes("resonance") && sampleResonanceBlock == null) {
+                sampleResonanceBlock = b;
             }
         }
     });
 });
 
-// 3. Apply the detected Resonance transfer every tick to adjacent Masatomo blocks
+// 5. Output maximum Resonance heat every tick to all connected Masatomo blocks/conduits
 resonanceSource.buildType = () => extend(HeatProducer.HeatProducerBuild, resonanceSource, {
     updateTile() {
         this.super$updateTile();
         this.heat = 10000;
 
-        // If Resonance is a liquid, keep full and dump to all neighbors
-        if (masatomoResonanceLiquid != null && this.liquids != null) {
-            this.liquids.add(masatomoResonanceLiquid, 1000);
-            this.dumpLiquid(masatomoResonanceLiquid);
+        // If Masatomo's loaded module provides an update/transfer helper, invoke it
+        if (masatomoResonance != null && typeof masatomoResonance.update === "function") {
+            try { masatomoResonance.update(this); } catch (e) {}
         }
 
-        // Feed adjacent blocks using Masatomo's exact detected property or setter method
+        // Push heat & resonance values to all adjacent Masatomo blocks
         if (this.proximity) {
             this.proximity.each(other => {
-                if (resonanceMethod != null) {
-                    try { other[resonanceMethod](10000); } catch (e) {}
-                }
-                if (resonanceField != null && other[resonanceField] !== undefined) {
-                    other[resonanceField] = 10000;
+                if (other.heat !== undefined) other.heat = 10000;
+                if (other.resonance !== undefined) other.resonance = 10000;
+                if (typeof other.handleHeat === "function") {
+                    try { other.handleHeat(10000); } catch (e) {}
                 }
             });
         }
+    },
+
+    heatFrac() {
+        return 1;
     }
 });
