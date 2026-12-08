@@ -1,13 +1,30 @@
-Events.on(ClientLoadEvent, () => {
-    // Replace 'masatomo.world.blocks...' with the actual package path from Masatomo's source code
-    const ResonanceBlock = Packages.masatomo.world.blocks.power.ResonanceBlock; 
+// 1. Register the block during content loading (NOT ClientLoadEvent)
+Events.on(ContentInitEvent, () => {
+    let targetClass = null;
 
-    const resonanceSource = extend(ResonanceBlock, "resonance-source", {
-        // Override updateTile to constantly supply maximum resonance
+    // 2. Find an existing Masatomo resonance block to safely get its exact Java class
+    Vars.content.blocks().each(b => {
+        if (b.minfo && b.minfo.mod && b.minfo.mod.name == "masatomo") {
+            let name = b.name.toLowerCase();
+            if (name.includes("resonance") && !targetClass) {
+                targetClass = b.getClass();
+            }
+        }
+    });
+
+    // Fallback to HeatProducer if Masatomo uses heat/standard blocks
+    if (targetClass == null) {
+        targetClass = HeatProducer;
+    }
+
+    // 3. Create the sandbox source block safely
+    const resonanceSource = extend(targetClass, "resonance-source", {
         updateTile() {
             this.super$updateTile();
-            // Adjust the field/method name below to match Masatomo's resonance variable (e.g., this.resonance, this.currentResonance)
-            this.resonance = 1000000; 
+            // Safely fill common resonance/heat/power fields if they exist on the tile
+            if (this.resonance !== undefined) this.resonance = 1000000;
+            if (this.heat !== undefined) this.heat = 1000000;
+            if (this.power) this.power.status = 1;
         }
     });
 
@@ -15,8 +32,7 @@ Events.on(ClientLoadEvent, () => {
     resonanceSource.description = "Generates infinite resonance. Sandbox only.";
     resonanceSource.size = 1;
     resonanceSource.health = 10000;
-    resonanceSource.hasPower = true;
-    resonanceSource.outputsPower = true;
     resonanceSource.buildVisibility = BuildVisibility.sandboxOnly;
     resonanceSource.category = Category.power;
+    resonanceSource.alwaysUnlocked = true;
 });
