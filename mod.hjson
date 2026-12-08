@@ -1,0 +1,9 @@
+name: "masatomo-sandbox-addon"
+displayName: "Masatomo Sandbox Addon"
+author: "YourName"
+description: "Adds a sandbox Resonance Source block."
+version: "1.0"
+minGameVersion: 160
+dependencies: [
+  "masatomo"
+]
